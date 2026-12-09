@@ -25,9 +25,27 @@ SBH = {"apikey": SB_KEY, "Authorization": f"Bearer {SB_KEY}",
 
 
 def sb_get(path):
-    r = requests.get(f"{SB_URL}/rest/v1/{path}", headers=SBH, timeout=60)
-    r.raise_for_status()
-    return r.json()
+    """GET paginado: o Supabase corta em 1.000 linhas por consulta."""
+    if not path.startswith("campanhas_placas"):
+        r = requests.get(f"{SB_URL}/rest/v1/{path}", headers=SBH, timeout=60)
+        r.raise_for_status()
+        return r.json()
+    sep = "&" if "?" in path else "?"
+    if "order=" in path:
+        path = re.sub(r"(order=[^&]*)", r"\1,id", path, count=1)
+    else:
+        path += f"{sep}order=id"
+    out = []
+    for off in range(0, 200000, 1000):
+        r = requests.get(f"{SB_URL}/rest/v1/{path}&limit=1000&offset={off}", headers=SBH, timeout=60)
+        r.raise_for_status()
+        lote = r.json()
+        if not isinstance(lote, list):
+            return lote
+        out.extend(lote)
+        if len(lote) < 1000:
+            break
+    return out
 
 
 def query_vr(sql, max_retries=4):
