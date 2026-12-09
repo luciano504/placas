@@ -211,7 +211,7 @@ let seqManual = 1;
 
 /* ============ OFERTAS VIGENTES EMBUTIDAS (por loja) ============ */
 const PRELOAD_META = {geradoEm:'10/08 19:13', ini:'2026-09-01', fim:'2026-09-07'};
-const BUILD_ID = '20261201120000';
+const BUILD_ID = '20261209190000';
 /* auto-atualização: se o site tem versão mais nova que a em cache, recarrega sozinho */
 (function(){
   fetch('versao.txt?x='+Date.now(), {cache:'no-store'})
@@ -5238,14 +5238,25 @@ function brDataISO(iso){ const p = String(iso).slice(0,10).split('-'); return p.
 
 /* ============ CAMPANHAS PONTUAIS (Supabase) ============ */
 const SBH = {apikey: SB_KEY, Authorization: 'Bearer '+SB_KEY, 'Content-Type': 'application/json'};
+// o Supabase devolve no máximo 1.000 linhas por consulta — busca página a página para não cortar campanha nenhuma
+async function sbTodas(caminho){
+  const sep = caminho.includes('?') ? '&' : '?';
+  const ord = /[?&]order=/.test(caminho) ? '' : sep+'order=id';
+  let out = [];
+  for(let off=0; off<50000; off+=1000){
+    const r = await fetch(SB_URL+'/rest/v1/'+caminho+ord+'&limit=1000&offset='+off, {headers:SBH});
+    if(!r.ok){ const e = new Error('sb '+r.status); e.status = r.status; throw e; }
+    const lote = await r.json(); out = out.concat(lote);
+    if(lote.length < 1000) break;
+  }
+  return out;
+}
 function ddmm(iso){ const p = String(iso).slice(0,10).split('-'); return p[2]+'/'+p[1]; }
 async function campanhasSupabase(loja){
   // linhas prontas (enriquecidas com descrição e preço "De" do VR) da loja, ainda vigentes
   const hoje = new Date(); hoje.setHours(0,0,0,0);
   const iso = hoje.getFullYear()+'-'+String(hoje.getMonth()+1).padStart(2,'0')+'-'+String(hoje.getDate()).padStart(2,'0');
-  const r = await fetch(SB_URL+'/rest/v1/campanhas_placas?select=*&pendente=eq.false&loja=eq.'+loja+'&fim=gte.'+iso, {headers:SBH});
-  if(!r.ok) throw new Error('sb '+r.status);
-  const rows = await r.json();
+  const rows = await sbTodas('campanhas_placas?select=*&pendente=eq.false&loja=eq.'+loja+'&fim=gte.'+iso);
   return rows.map(c => [String(c.codigo), c.descricao||'', (+c.de||0).toFixed(2), (+c.por||0).toFixed(2),
                         ddmm(c.inicio), ddmm(c.fim), c.secao||'OUTROS', (+c.familia||0), (c.pai===false?0:1), c.camp||'', c.obs||'']
                   .map(v => '"'+String(v).replace(/"/g,'""')+'"').join(','));
@@ -5265,9 +5276,9 @@ async function renderCampanhasAdmin(){
   box.innerHTML = '<span class="muted">Carregando…</span>';
   try{
     const hoje = new Date(); const iso = hoje.toISOString().slice(0,10);
-    const r = await fetch(SB_URL+'/rest/v1/campanhas_placas?select=camp,inicio,fim,pendente,codigo&fim=gte.'+iso, {headers:SBH});
-    if(!r.ok) throw new Error(r.status===404 ? 'tabela ainda não criada no Supabase' : 'erro '+r.status);
-    const rows = await r.json();
+    let rows;
+    try{ rows = await sbTodas('campanhas_placas?select=camp,inicio,fim,pendente,codigo&fim=gte.'+iso); }
+    catch(e){ throw new Error(e.status===404 ? 'tabela ainda não criada no Supabase' : 'erro '+(e.status||e.message)); }
     if(!rows.length){ box.innerHTML = '<span class="muted">Nenhuma campanha vigente ou futura cadastrada.</span>'; return; }
     const grp = {};
     rows.forEach(c=>{
@@ -5327,10 +5338,18 @@ async function salvarCampanha(){
     if(erros.length){ st.textContent = '⚠️ Não entendi: '+erros.slice(0,3).join(' · ')+'. Use "código preço" (ex.: 1327 26,99) ou, na Quarta é 10, "código quantidade" (ex.: 37422 2).'; return; }
     if(!rows.length){ st.textContent = '⚠️ Nenhum item válido.'; return; }
     st.textContent = 'Salvando '+rows.length+' linha(s)…';
-    const r = await fetch(SB_URL+'/rest/v1/campanhas_placas', {method:'POST', headers:{...SBH, Prefer:'return=minimal'}, body: JSON.stringify(rows)});
+    const btn = document.getElementById('campSalvar'); if(btn) btn.disabled = true;
+    // salvar de novo a mesma lista SUBSTITUI (não duplica): apaga antes os mesmos itens/lojas desta campanha e data
+    const cods = [...new Set(rows.map(x=>x.codigo))];
+    try{
+      await fetch(SB_URL+'/rest/v1/campanhas_placas?camp=eq.'+encodeURIComponent(tipo)+'&inicio=eq.'+ini+'&fim=eq.'+fim+
+                  '&loja=in.('+lojasSel.join(',')+')&codigo=in.('+cods.join(',')+')', {method:'DELETE', headers:SBH});
+    }catch(e){}
+    const r = await fetch(SB_URL+'/rest/v1/campanhas_placas', {method:'POST', headers:{...SBH, Prefer:'return=minimal'}, body: JSON.stringify(rows)})
+                .finally(()=>{ if(btn) btn.disabled = false; });
     if(!r.ok){ const t = await r.text(); throw new Error(r.status===404 ? 'Tabela ainda não criada no Supabase (rode o SQL de setup).' : t.slice(0,120)); }
     document.getElementById('campItens').value = '';
-    st.textContent = '✅ Campanha salva! As descrições e o preço "De" vêm do VR na próxima atualização automática (roda a cada ~3h, de 05h às 20h). Assim que completar, os itens aparecem na lista de placas com a arte da campanha.';
+    st.textContent = '✅ Campanha salva ('+cods.length+' item(ns) × '+lojasSel.length+' loja(s)). Ela já aparece na lista acima como "aguardando preços do VR"; descrição e preço "De" vêm do VR na próxima atualização (05h, 08h, 11h, 14h, 17h e 20h) e aí os itens entram na lista de placas. Salvar de novo a mesma lista não duplica.';
     renderCampanhasAdmin();
   }catch(e){ st.textContent = '⚠️ Erro ao salvar: '+e.message; }
 }
