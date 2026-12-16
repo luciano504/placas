@@ -2,7 +2,7 @@ name: Atualizar dados das placas
 
 on:
   schedule:
-    - cron: '0 8,11,14,17,20,23 * * *'   # 05h, 08h, 11h, 14h, 17h e 20h em Recife
+    - cron: '17 0,8-23 * * *'   # de hora em hora, 05h17 às 21h17 em Recife (minuto 17: o GitHub descarta agendamentos na hora cheia em dias cheios)
   workflow_dispatch:
 
 permissions:
